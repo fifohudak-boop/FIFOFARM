@@ -608,3 +608,107 @@ def test_argolink_video_from_several_photos_uses_reference_images(client, tmp_pa
     finally:
         studio.set_transport(None)
         settings.save({"studioKeys": {}})
+
+
+def test_seedream_5_pro_runs_on_the_models_argolink_key(client, tmp_path):
+    """Seedream 5.0 Pro is its own choice next to Nano Banana Pro. A model that already has an ArgoLink
+    key can use it straight away; it can also be given a different key of its own."""
+    from fakeargo import GOOD_KEY as ARGO_KEY, FakeArgoLink  # noqa: PLC0415
+
+    argo = FakeArgoLink()
+    studio.set_transport(argo.transport())
+    try:
+        mid = _model_with_photo(client, "SeedMia", tmp_path)
+        assert client.get(f"/api/m/{mid}/studio/options?provider=argolink-seedream").json()["connected"] is False
+        client.put(f"/api/m/{mid}/studio/key", headers=H,
+                   json={"provider": "argolink", "apiKey": ARGO_KEY, "region": "global"})
+
+        opts = client.get(f"/api/m/{mid}/studio/options?provider=argolink-seedream").json()
+        assert opts["provider"] == "argolink-seedream" and opts["kind"] == "image" and opts["connected"] is True
+        assert opts["resolutions"] == ["1K", "2K"] and "21:9" in opts["ratios"] and opts["maxPhotos"] == 7
+        assert opts["models"] == [{"id": "seedream-5.0-pro", "name": "Seedream 5.0 Pro"}]
+        # Nano Banana Pro stays the first ArgoLink choice; Seedream is listed separately.
+        assert client.get(f"/api/m/{mid}/studio/options").json()["provider"] == "argolink"
+        key = client.get(f"/api/m/{mid}/studio/key").json()["keys"]["argolink-seedream"]
+        assert key["hasKey"] is False and key["connected"] is True and key["borrowedFrom"] == "ArgoLink (Nano Banana Pro)"
+
+        jobs = lambda: client.get(f"/api/m/{mid}/studio/jobs").json()  # noqa: E731
+        res = client.post(f"/api/m/{mid}/studio/jobs", headers=H, json={
+            "provider": "argolink-seedream", "mode": "text", "prompt": "Mia on a balcony", "resolution": "4K", "ratio": "2:1"})
+        assert res.status_code == 201, res.text
+        job = wait_for(lambda: jobs()[0], lambda j: j["status"] in ("saved", "failed"))
+        assert job["status"] == "saved", job
+        assert job["provider"] == "argolink-seedream" and job["cost"] == 0.03
+        gen = argo.generations[-1]
+        assert gen["model"] == "seedream-5.0-pro" and gen["resolution"] == "2k" and gen["aspect_ratio"] == "2:1"
+
+        # More pictures than Seedream reads per request is refused before anything is sent.
+        face = tmp_path / "SeedMia" / "face.jpg"
+        extra = []
+        for n in range(8):
+            p = tmp_path / "SeedMia" / f"angle{n}.jpg"
+            Image.new("RGB", (64, 64), (n * 20, 40, 90)).save(p)
+            extra.append(str(p))
+        res = client.post(f"/api/m/{mid}/studio/jobs", headers=H, json={
+            "provider": "argolink-seedream", "mode": "reference", "videos": [str(face)], "photos": extra})
+        assert res.status_code == 400 and "up to 8" in res.json()["detail"]
+
+        # A key of its own replaces the borrowed one.
+        r = client.put(f"/api/m/{mid}/studio/key", headers=H,
+                       json={"provider": "argolink-seedream", "apiKey": ARGO_KEY, "region": "global"})
+        assert r.status_code == 200, r.text
+        key = r.json()["keys"]["argolink-seedream"]
+        assert key["hasKey"] is True and key["borrowedFrom"] is None
+    finally:
+        studio.set_transport(None)
+        settings.save({"studioKeys": {}})
+
+
+def test_a_moved_folder_is_not_recreated(client, tmp_path):
+    """If the AI Studio folder you picked was moved or renamed, the app says so instead of quietly
+    re-creating the old path (which left a stray, empty folder on the Desktop with new files in it)."""
+    from fakeargo import GOOD_KEY as ARGO_KEY, FakeArgoLink  # noqa: PLC0415
+
+    argo = FakeArgoLink()
+    studio.set_transport(argo.transport())
+    try:
+        mid = _model_with_photo(client, "MovedJade", tmp_path)
+        client.put(f"/api/m/{mid}/studio/key", headers=H,
+                   json={"provider": "argolink", "apiKey": ARGO_KEY, "region": "global"})
+        picked = tmp_path / "Desktop" / "Jade" / "Unfiltered Jade"
+        picked.mkdir(parents=True)
+        client.put(f"/api/models/{mid}", json={"folders": {"generated": str(picked)}}, headers=H)
+        picked.rename(tmp_path / "Unfiltered Jade")  # moved (e.g. shared on iCloud) after it was picked
+        picked.parent.rmdir()
+
+        model = next(m for m in client.get("/api/models").json() if m["id"] == mid)
+        assert model["missingFolders"] == ["generated"]
+        res = client.post(f"/api/m/{mid}/studio/jobs", headers=H, json={
+            "provider": "argolink", "mode": "text", "prompt": "Jade", "resolution": "1K", "ratio": "1:1"})
+        assert res.status_code == 400 and "isn't there anymore" in res.json()["detail"]
+        assert argo.generations == []  # nothing generated (or paid for)
+        assert client.post("/api/open-folder", json={"path": str(picked)}, headers=H).status_code == 404
+        assert not picked.exists() and not picked.parent.exists()  # no stray copy
+
+        # Pick it again and it saves there.
+        client.put(f"/api/models/{mid}", json={"folders": {"generated": str(tmp_path / "Unfiltered Jade")}}, headers=H)
+        model = next(m for m in client.get("/api/models").json() if m["id"] == mid)
+        assert model["missingFolders"] == []
+        res = client.post(f"/api/m/{mid}/studio/jobs", headers=H, json={
+            "provider": "argolink", "mode": "text", "prompt": "Jade", "resolution": "1K", "ratio": "1:1"})
+        assert res.status_code == 201, res.text
+        jobs = lambda: client.get(f"/api/m/{mid}/studio/jobs").json()  # noqa: E731
+        job = wait_for(lambda: jobs()[0], lambda j: j["status"] in ("saved", "failed"))
+        assert job["status"] == "saved" and Path(job["file"]).parent == tmp_path / "Unfiltered Jade", job
+    finally:
+        studio.set_transport(None)
+        settings.save({"studioKeys": {}})
+
+
+def test_the_apps_own_folders_are_still_created(client):
+    from hub import personas  # noqa: PLC0415
+
+    mid = client.post("/api/models", json={"name": "FreshMike"}, headers=H).json()["id"]
+    persona = personas.require(mid)
+    out = personas.output_folder(persona, "generated")
+    assert out.is_dir() and personas.in_app_area(out)

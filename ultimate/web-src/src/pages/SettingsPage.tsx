@@ -24,6 +24,7 @@ function FolderRow({
   toast: (m: string) => void;
 }) {
   const path = model.folders[kind];
+  const missing = Boolean(path && model.missingFolders?.includes(kind));
   const [busy, setBusy] = useState(false);
   async function save(next: string) {
     setBusy(true);
@@ -40,8 +41,9 @@ function FolderRow({
       <div className="folder-main">
         <div className="folder-label">
           <strong className="small">{FOLDER_LABELS[kind]}</strong>
+          {missing && <span className="chip warn">Not found</span>}
         </div>
-        <div className={`small mono folder-path${path ? '' : ' muted'}`}>{path || 'Not connected'}</div>
+        <div className={`small mono folder-path${path ? '' : ' muted'}${missing ? ' missing' : ''}`}>{path || 'Not connected'}</div>
       </div>
       <div className="row folder-actions">
         <button
@@ -57,9 +59,9 @@ function FolderRow({
             }
           }}
         >
-          {path ? 'Change…' : 'Connect folder…'}
+          {missing ? 'Choose again…' : path ? 'Change…' : 'Connect folder…'}
         </button>
-        {path && (
+        {path && !missing && (
           <button type="button" className="btn link small" onClick={() => api.openFolder(path).catch((e) => toast(e.message))}>
             Open
           </button>
@@ -111,7 +113,9 @@ function ProviderKeyRow({
         : null;
   const detail = info.hasKey
     ? `${multiRegion ? `${regionName} · ` : ''}${info.keyMasked}`
-    : info.usingDefault
+    : info.borrowedFrom
+      ? `using ${model.name}'s ${info.borrowedFrom.replace(/ \(.*\)$/, '')} key`
+      : info.usingDefault
       ? 'using the shared default Wan key'
       : 'no key yet';
 
@@ -139,7 +143,7 @@ function ProviderKeyRow({
           <div className="muted small mono" style={{ marginTop: 2 }}>{detail}</div>
         </div>
         <button type="button" className="btn small" onClick={() => setOpen((o) => !o)}>
-          {open ? 'Close' : info.hasKey ? 'Change…' : 'Connect…'}
+          {open ? 'Close' : info.hasKey ? 'Change…' : info.borrowedFrom ? 'Use another key…' : 'Connect…'}
         </button>
       </div>
       {open && (

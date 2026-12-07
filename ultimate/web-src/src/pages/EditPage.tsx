@@ -8,6 +8,7 @@ import { CtaButton } from '../components/CtaButton';
 import { Icon } from '../components/Icon';
 import { LibraryPicker } from '../components/LibraryPicker';
 import { Dock, Fold, Step } from '../components/Sheet';
+import { MissingFolder } from '../components/MissingFolder';
 
 type Caption = { text: string; position: string; size: string; style: string; color: string };
 
@@ -382,6 +383,7 @@ export function EditPage({
           </div>
         )}
       </header>
+      <MissingFolder model={model} kind="edited" onSettings={onSettings} />
 
       {picking && (
         <LibraryPicker

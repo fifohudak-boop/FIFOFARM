@@ -52,7 +52,8 @@ def _options(model_id: str | None, provider_id: str | None = None) -> dict:
         "regions": prov["regions"],
         "durations": _durations(prov_id),
         "estimateSeconds": studio.ESTIMATE_SECONDS,
-        "maxPhotos": studio.MAX_PHOTOS,
+        # A model with a per-request picture limit leaves room for the picture being recreated.
+        "maxPhotos": min(studio.MAX_PHOTOS, prov["maxInputImages"] - 1) if prov.get("maxInputImages") else studio.MAX_PHOTOS,
         "maxVideos": studio.MAX_VIDEOS,
         "referenceSeconds": studio.REFERENCE_TOTAL_S,
         "currency": studio.currency(),
@@ -101,6 +102,9 @@ async def get_model_key(model_id: str) -> dict:
             "workspace": c["workspace"],
             "connected": studio.connected(model_id, pid),
             "usingDefault": False,  # no shared fallback — each model uses its own key, so billing is separate
+            # Seedream 5.0 Pro runs on ArgoLink: with no key of its own it uses this model's ArgoLink key.
+            "borrowedFrom": (providers.provider(p["fallbackKeyFrom"])["name"]
+                             if p.get("fallbackKeyFrom") and not own.get("apiKey") and c["apiKey"] else None),
         }
     return {
         "defaultConnected": False,

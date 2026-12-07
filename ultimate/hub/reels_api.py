@@ -102,6 +102,14 @@ def found_folder(persona: dict) -> Path:
     return personas.folder(persona, "found") or Path(personas.default_folder(persona["name"], "found"))
 
 
+def checked_found_folder(persona: dict) -> Path:
+    """The Found videos folder, ready to save into — or a clear error if it was moved or renamed."""
+    try:
+        return personas.output_folder(persona, "found")
+    except personas.FolderMissing as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 def load_settings(model_id: str) -> HuntSettings:
     persona = _model(model_id)
     try:
@@ -312,6 +320,7 @@ async def start_hunt(model_id: str, body: StartBody) -> dict:
         raise HTTPException(409, f"A hunt for {name} is already running — one hunt at a time.")
     if state.testing:
         raise HTTPException(409, "Wait for the self-test to finish.")
+    checked_found_folder(_model(model_id))  # a moved/renamed Found videos folder stops here, not mid-hunt
     settings = save_settings(model_id, body.settings)
     store = state.references(model_id)
     if any(r.status == "analyzing" for r in store.all()):
@@ -401,7 +410,7 @@ async def save_link(model_id: str, body: LinkBody) -> dict:
     url = body.url.strip()
     if not re.match(r"^https?://\S+$", url):
         raise HTTPException(400, "Paste a full link that starts with https://")
-    state.keep(asyncio.create_task(_save_link(model_id, found_folder(persona) / "Saved links", url)))
+    state.keep(asyncio.create_task(_save_link(model_id, checked_found_folder(persona) / "Saved links", url)))
     return {"ok": True}
 
 

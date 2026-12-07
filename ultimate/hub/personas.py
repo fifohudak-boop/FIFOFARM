@@ -64,7 +64,7 @@ def _public(row: dict) -> dict:
         folders = json.loads(row["folders"] or "{}")
     except ValueError:
         folders = {}
-    return {
+    out = {
         "id": row["id"],
         "name": row["name"],
         "color": row["color"],
@@ -80,6 +80,8 @@ def _public(row: dict) -> dict:
             for kind in FOLDER_KINDS
         },
     }
+    out["missingFolders"] = missing_folders(out)
+    return out
 
 
 def check_name(name: Any, *, exclude: str | None = None) -> str:
@@ -193,6 +195,51 @@ def normalize_folder(value: Any) -> str:
 def folder(persona: dict, kind: str) -> Path | None:
     value = persona["folders"].get(kind) or ""
     return Path(value).expanduser() if value else None
+
+
+class FolderMissing(PersonaError):
+    """A folder you chose isn't where it was (moved, renamed, or its drive isn't plugged in)."""
+
+
+def in_app_area(path: Path) -> bool:
+    """Is this inside the app's own media area (~/Movies/Fifofarm Ultimate)? Only folders there are the
+    app's to create; everything else is a folder you picked."""
+    try:
+        path.expanduser().resolve().relative_to(DEFAULT_MEDIA_ROOT.expanduser().resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def ensure_folder(path: Path, what: str = "That folder") -> Path:
+    """Make sure a save folder is there. The app's own folders are created when needed, but a folder you
+    picked is never re-created: if it was moved or renamed, re-creating its old address would quietly put
+    new files in a fresh, empty folder (a stray copy on the Desktop) instead of the folder you use."""
+    path = path.expanduser()
+    if path.is_dir():
+        return path
+    if in_app_area(path):
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    raise FolderMissing(f"{what} isn't there anymore ({path}). It was probably moved or renamed — "
+                        "choose it again in Settings → Models → Folders.")
+
+
+def output_folder(persona: dict, kind: str) -> Path:
+    """Where new files of this kind are saved for this model (AI Studio, Reel Finder, Editing)."""
+    path = folder(persona, kind) or Path(default_folder(persona["name"], kind))
+    return ensure_folder(path, f"{persona['name']}'s {FOLDER_KINDS[kind]} folder")
+
+
+def missing_folders(persona: dict) -> list[str]:
+    """Folder kinds set to a place that no longer exists (and isn't the app's own to re-create)."""
+    out = []
+    for kind, value in persona["folders"].items():
+        if value:
+            p = Path(value).expanduser()
+            if not p.is_dir() and not in_app_area(p):
+                out.append(kind)
+    return out
 
 
 def folders_of(persona: dict) -> dict[str, Path]:

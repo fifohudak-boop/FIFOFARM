@@ -8,6 +8,7 @@ import { DropZone } from '../components/DropZone';
 import { CtaButton } from '../components/CtaButton';
 import { Dock, Step } from '../components/Sheet';
 import { Icon } from '../components/Icon';
+import { MissingFolder } from '../components/MissingFolder';
 
 type Mode = 'text' | 'image' | 'reference';
 
@@ -342,6 +343,7 @@ export function StudioPage({
           )}
         </div>
       </header>
+      <MissingFolder model={model} kind="generated" onSettings={onSettings} />
 
       {picking && (
         <LibraryPicker

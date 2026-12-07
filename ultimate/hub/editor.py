@@ -315,6 +315,10 @@ def list_jobs(model_id: str, limit: int = 30) -> list[dict]:
 def create_job(model_id: str, req: dict) -> dict:
     persona = personas.require(model_id)
     plan = _validate(persona, req)
+    try:  # check the Edited reels folder before rendering, not after
+        personas.output_folder(persona, "edited")
+    except personas.FolderMissing as exc:
+        raise EditError(str(exc)) from exc
     job = {
         "id": uuid.uuid4().hex, "modelId": model_id,
         "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -440,8 +444,7 @@ def _render_blocking(job: dict, plan: dict, work: Path) -> None:
              "-movflags", "+faststart", "-shortest", "-progress", "pipe:1", "-nostats"]
 
     persona = personas.require(job["modelId"])
-    folder = personas.folder(persona, "edited") or Path(personas.default_folder(persona["name"], "edited"))
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = personas.output_folder(persona, "edited")
     target = folder / f"{time.strftime('%Y-%m-%d %H.%M')} reel {job['id'][:6]}.mp4"
     partial = target.with_suffix(".part.mp4")
     args.append(str(partial))
