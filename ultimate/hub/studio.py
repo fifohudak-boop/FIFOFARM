@@ -139,7 +139,8 @@ def creds(model_id: str | None, provider_id: str) -> dict:
         return {"provider": provider_id, "apiKey": pc.get("apiKey") or "",
                 "region": pc.get("region") or _default_region(provider_id),
                 "workspace": (pc.get("workspace") or "").strip()}
-    shares = providers.provider(provider_id).get("sharesKeyWith")
+    prov = providers.provider(provider_id)
+    shares = prov.get("sharesKeyWith") or prov.get("fallbackKeyFrom")
     if shares and (sc := keys.get(shares) or {}).get("apiKey"):
         return {"provider": provider_id, "apiKey": sc["apiKey"],
                 "region": _default_region(provider_id), "workspace": ""}
@@ -363,7 +364,7 @@ async def check_key(key: str, region: str, workspace: str, provider_id: str = "w
             raise StudioError(_message(resp, "WaveSpeed"), 400)
         return
 
-    if provider_id == "argolink":
+    if provider_id in ("argolink", "argolink-seedream"):
         async with _client(20) as client:
             resp = await client.get(f"{providers.ARGOLINK_HOST}/models", headers=_headers(key=key))
         if resp.status_code in (401, 403):
@@ -565,7 +566,7 @@ async def argolink_run(job: dict, images: list[Path]) -> dict:
         endpoint = f"{providers.ARGOLINK_HOST}/images/generations"
     async with _client(900) as client:  # ArgoLink images can take minutes
         resp = await client.post(endpoint, headers=_headers({"Content-Type": "application/json"},
-                                 model_id=job["modelId"], provider_id="argolink"), json=body)
+                                 model_id=job["modelId"], provider_id=job["provider"]), json=body)
     if resp.status_code >= 400:
         raise StudioError(_message(resp, "ArgoLink"), 502)
     items = (resp.json() or {}).get("data") or []
@@ -576,8 +577,7 @@ async def argolink_run(job: dict, images: list[Path]) -> dict:
 
 def _save_b64_image(job: dict, b64: str, index: int | None = None) -> str:
     persona = personas.require(job["modelId"])
-    folder = personas.folder(persona, "generated") or Path(personas.default_folder(persona["name"], "generated"))
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = personas.output_folder(persona, "generated")
     tag = f" {index + 1}" if index is not None else ""
     target = folder / f"{time.strftime('%Y-%m-%d %H.%M')} {job['mode']} {job['id'][:6]}{tag}.png"
     target.write_bytes(base64.b64decode(b64))
@@ -978,6 +978,14 @@ def validate_request(model_id: str, req: dict) -> dict:
             if not inputs["photos"]:
                 raise StudioError("Pick a photo of the model — the face to swap into the video.")
             inputs = {"photos": inputs["photos"][:1], "videos": inputs["videos"][:1]}  # one face, one clip
+    # Some image models read only so many pictures per request (Seedream 5.0 Pro: 8, counting the picture
+    # being recreated). Say so up front instead of failing after the upload.
+    cap = prov.get("maxInputImages")
+    if cap:
+        used = len(inputs["photos"]) + (1 if mode == "reference" else 0)
+        if used > cap:
+            spare = cap - (1 if mode == "reference" else 0)
+            raise StudioError(f"{prov['name']} reads up to {cap} pictures per image — use up to {spare} photos of the model.")
     # On an image provider the reference is a picture too, so check it's an image alongside the photos.
     for p in inputs["photos"] + (inputs["videos"] if kind == "image" else []):
         if Path(p).suffix.lower() not in IMAGE_SUFFIXES:
@@ -999,6 +1007,10 @@ def create_job(model_id: str, req: dict) -> dict:
         raise StudioError(f"Connect a {prov['name']} key for this model first (Settings → the model → AI Studio key).", 424)
     if prov_id == "wan":
         base_url(model_id)  # fail early if the workspace ID is missing
+    try:  # check the AI Studio folder before paying for a generation, not after
+        personas.output_folder(personas.require(model_id), "generated")
+    except personas.FolderMissing as exc:
+        raise StudioError(str(exc)) from exc
     job = {"id": uuid.uuid4().hex, "modelId": model_id, "createdAt": _now(), "status": "starting",
            "step": "Getting your files ready", "error": None, "taskId": None, "file": None, "images": 1, **clean}
     # A folder of pictures to recreate becomes a batch — one output per reference, same model photos
@@ -1031,7 +1043,7 @@ async def _run_job(job: dict) -> None:
             await _start_argolink_video(job, work)
         elif job["provider"] == "facefusion":
             await _start_facefusion(job, work)
-        elif job["provider"] in ("seedream", "argolink"):
+        elif job["provider"] in ("seedream", "argolink", "argolink-seedream"):
             await _run_image(job, work)
     except Exception as exc:  # noqa: BLE001 - shown on the page
         log.warning("AI Studio job %s failed to start: %s", job["id"], exc)
@@ -1162,8 +1174,7 @@ async def _start_facefusion(job: dict, work: Path) -> None:
         why = lines[-1][:300] if lines else f"exit code {proc.returncode}"
         raise StudioError(f"FaceFusion couldn't make the video: {why}")
     persona = personas.require(job["modelId"])
-    folder = personas.folder(persona, "generated") or Path(personas.default_folder(persona["name"], "generated"))
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = personas.output_folder(persona, "generated")
     final = folder / f"{time.strftime('%Y-%m-%d %H.%M')} faceswap {job['id'][:6]}.mp4"
     await asyncio.to_thread(shutil.move, str(out), str(final))
     job.update(status="saved", step="Saved", error=None, file=str(final), files=[str(final)],
@@ -1317,8 +1328,7 @@ async def poll_once() -> None:
 
 async def _download(job: dict, url: str, suffix: str = ".mp4", index: int | None = None) -> str:
     persona = personas.require(job["modelId"])
-    folder = personas.folder(persona, "generated") or Path(personas.default_folder(persona["name"], "generated"))
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = personas.output_folder(persona, "generated")
     tag = f" {index + 1}" if index is not None else ""
     target = folder / f"{time.strftime('%Y-%m-%d %H.%M')} {job['mode']} {job['id'][:6]}{tag}{suffix}"
     partial = target.with_suffix(suffix + ".part")

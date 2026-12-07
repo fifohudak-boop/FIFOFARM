@@ -12,6 +12,7 @@ import { Icon } from '../components/Icon';
 import { ReferencesPanel } from '../components/reels/References';
 import { ActivityLog, AgentsGrid, Feed, ProgressPanel } from '../components/reels/LiveView';
 import { PLATFORM_NAMES, RECOMMENDED_MODELS, autoPool } from '../components/reels/common';
+import { MissingFolder } from '../components/MissingFolder';
 
 const PLATFORMS: { id: ReelPlatform; label: string }[] = [
   { id: 'tiktok', label: 'TikTok' },
@@ -429,6 +430,7 @@ export function ReelFinderPage({
         <h1>Reel Finder</h1>
         {health}
       </header>
+      <MissingFolder model={model} kind="found" onSettings={onSettings} />
       {huntingElsewhere && (
         <div className="notice info">Another model's hunt is running, and only one runs at a time. You can set this one up meanwhile.</div>
       )}

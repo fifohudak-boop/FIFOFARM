@@ -110,10 +110,13 @@ def wavespeed_path(model: str, mode: str) -> str:
 # shape — model, prompt, resolution 1k/2k/4k, aspect_ratio, n, response_format, images for edits).
 ARGOLINK_HOST = "https://argolink.io/v1"
 ARGOLINK_USD_PER_IMAGE = {"nano-banana-pro": 0.03}  # 1K, 2K and 4K all $0.03/image
+# Seedream 5.0 Pro is back on ArgoLink (argolink.io/en/models/seedream-5.0-pro, checked Dec 2026): same
+# endpoints and body, 1k/2k only, up to 8 reference images, one image per request, JPEG, $0.03/image.
+ARGOLINK_SEEDREAM_USD_PER_IMAGE = {"seedream-5.0-pro": 0.03}
 
 
 def argolink_price(model: str, images: int = 1) -> float | None:
-    per = ARGOLINK_USD_PER_IMAGE.get(model)
+    per = ARGOLINK_USD_PER_IMAGE.get(model) or ARGOLINK_SEEDREAM_USD_PER_IMAGE.get(model)
     if per is None:
         return None
     return round(per * max(1, images), 4)
@@ -212,6 +215,23 @@ PROVIDERS: dict[str, dict] = {
         "ratios": ["9:16", "3:4", "1:1", "4:3", "16:9", "2:3", "3:2", "5:4", "4:5", "21:9"],
         "modes": ["text", "image", "reference"],
         "console": "https://argolink.io/",
+    },
+    # Its own entry, so it's picked separately from Nano Banana Pro. It runs on ArgoLink, so a model that
+    # already has an ArgoLink key can use it straight away; a different key can be set for it too.
+    "argolink-seedream": {
+        "id": "argolink-seedream",
+        "name": "Seedream 5.0 Pro",
+        "kind": "image",
+        "needsWorkspace": False,
+        "fallbackKeyFrom": "argolink",  # no key of its own → this model's ArgoLink key
+        "keyHint": "Uses this model's ArgoLink key unless you paste a different ArgoLink key here.",
+        "regions": [{"id": "global", "name": "Global"}],
+        "models": [{"id": "seedream-5.0-pro", "name": "Seedream 5.0 Pro"}],
+        "sizes": ["1K", "2K"],
+        "ratios": ["9:16", "3:4", "1:1", "4:3", "16:9", "2:3", "3:2", "21:9", "2:1", "1:2", "9:21"],
+        "modes": ["text", "image", "reference"],
+        "maxInputImages": 8,
+        "console": "https://argolink.io/en/models/seedream-5.0-pro",
     },
     "argolink-video": {
         "id": "argolink-video",
@@ -333,7 +353,7 @@ def price(provider_id: str, model: str, region: str, resolution: str,
         return seedance_price(model, resolution, float(seconds or 0))
     if provider_id == "seedream":
         return seedream_price(model, images)
-    if provider_id == "argolink":
+    if provider_id in ("argolink", "argolink-seedream"):
         return argolink_price(model, images)
     if provider_id == "argolink-video":
         return argolink_video_price(model, resolution, float(seconds or 0))

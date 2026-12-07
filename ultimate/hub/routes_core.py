@@ -328,7 +328,10 @@ async def open_folder(body: OpenBody) -> dict:
         reveal = True
     else:
         reveal = False
-        target.mkdir(parents=True, exist_ok=True)
+        try:  # only the app's own folders are created here; a moved folder isn't re-made at its old address
+            personas.ensure_folder(target)
+        except personas.FolderMissing as exc:
+            raise HTTPException(404, str(exc)) from exc
     if sys.platform == "darwin":
         subprocess.Popen(["open", "-R", str(target)] if reveal else ["open", str(target)])
     elif shutil.which("xdg-open"):

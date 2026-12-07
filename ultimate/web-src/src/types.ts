@@ -10,6 +10,7 @@ export interface Model {
   notes: string;
   createdAt: string;
   folders: Record<FolderKind, string>;
+  missingFolders?: FolderKind[]; // set to a place that no longer exists (moved or renamed)
 }
 
 export type EngineState = 'ok' | 'not-connected' | 'bad-key' | 'unreachable';
@@ -443,6 +444,7 @@ export interface ProviderKeyInfo {
   workspace: string;
   connected: boolean; // usable right now (Wan also needs a workspace)
   usingDefault: boolean; // Wan with no own key, falling back to the shared default
+  borrowedFrom?: string | null; // no key of its own: uses this model's key for that provider (Seedream → ArgoLink)
 }
 
 export interface ModelStudioKey {
