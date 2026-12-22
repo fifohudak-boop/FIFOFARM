@@ -296,3 +296,29 @@ test('networks without numbers, unknown accounts and API keys', async () => {
   assert.equal(await orgForKey('wrong'), null);
   assert.deepEqual(await orgForKey('Bearer KEY123'), ORG);
 });
+
+test('TikTok: a missing permission is shown as TikTok said it, not as a dead login', async () => {
+  routes = [
+    [
+      (u) => u.pathname === '/v2/user/info/',
+      () => json({ data: {}, error: { code: 'scope_not_authorized', message: 'The user did not authorize the scope required for completing this request.' } }, 401),
+    ],
+    [
+      (u) => u.pathname === '/v2/video/list/',
+      () => json({ data: {}, error: { code: 'scope_not_authorized', message: 'The user did not authorize the scope required for completing this request.' } }, 401),
+    ],
+  ];
+  await assert.rejects(liveNumbers(ORG, 'tt', { days: 7, now: NOW }), (err) => err.status === 502 && /did not authorize the scope/.test(err.message));
+  assert.equal(calls.filter((c) => c.url.port === String(FAKE_POSTIZ_PORT)).length, 0, 'no login renewal for a permission problem');
+});
+
+test('a login the network keeps refusing says what the network said', async () => {
+  routes = [
+    [(u) => u.hostname === 'open.tiktokapis.com', () => json({ data: {}, error: { code: 'access_token_invalid', message: 'The access token is invalid or not found in the request.' } }, 401)],
+    [(u) => u.port === String(FAKE_POSTIZ_PORT), () => json([])],
+  ];
+  await assert.rejects(
+    liveNumbers(ORG, 'tt', { days: 7, now: NOW }),
+    (err) => err.status === 409 && /TikTok said: “The access token is invalid/.test(err.message)
+  );
+});

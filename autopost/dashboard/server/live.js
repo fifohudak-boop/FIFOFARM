@@ -95,8 +95,10 @@ async function getJson(url, init = {}) {
   const tiktokError = body?.error?.code && body.error.code !== 'ok' ? body.error : null;
   if (!res.ok || graphError || tiktokError) {
     const err = graphError || tiktokError || {};
-    // 190/102: Meta's "this login expired or was revoked"; TikTok says access_token_invalid.
-    const tokenProblem = res.status === 401 || err.code === 190 || err.code === 102 || /token/i.test(String(err.code ?? ''));
+    // Meta: 190/102 = "this login expired or was revoked". TikTok names its errors (and answers 401
+    // for missing permissions too): only access_token_* means the login itself.
+    const tokenProblem =
+      typeof err.code === 'string' ? /access_token/i.test(err.code) : res.status === 401 || err.code === 190 || err.code === 102;
     const message = String(err.message || `The network answered HTTP ${res.status}.`).slice(0, 300);
     throw new LiveError(message, 502, { tokenProblem });
   }
@@ -454,11 +456,17 @@ async function threads(intg, { since, now }) {
 
 async function tiktok(intg, { since }) {
   const auth = { Authorization: `Bearer ${intg.token}` };
-  const info = await getJson(
-    'https://open.tiktokapis.com/v2/user/info/?fields=follower_count,following_count,likes_count,video_count',
-    { headers: auth }
-  );
-  const user = info.data?.user ?? {};
+  let user = {};
+  try {
+    const info = await getJson(
+      'https://open.tiktokapis.com/v2/user/info/?fields=follower_count,following_count,likes_count,video_count',
+      { headers: auth }
+    );
+    user = info.data?.user ?? {};
+  } catch (err) {
+    if (err.tokenProblem) throw err;
+    console.warn(`[live] tiktok ${intg.id} user info: ${err.message}`);
+  }
 
   const videos = [];
   let cursor;
@@ -514,6 +522,14 @@ async function tiktok(intg, { since }) {
   };
 }
 
+const NETWORK_NAMES = {
+  'instagram-standalone': 'Instagram',
+  instagram: 'Instagram',
+  facebook: 'Facebook',
+  threads: 'Threads',
+  tiktok: 'TikTok',
+};
+
 const ADAPTERS = {
   'instagram-standalone': instagram,
   instagram,
@@ -561,7 +577,8 @@ async function compute(org, integrationId, days, now) {
     await renewLogin(org, intg);
     const fresh = await store.integration(org.id, integrationId);
     if (!fresh || fresh.token === intg.token) {
-      throw new LiveError('The network stopped accepting this account’s login. Connect it again in Fifofarm.', 409);
+      console.warn(`[live] ${network} ${integrationId}: ${err.message}`);
+      throw new LiveError(`${NETWORK_NAMES[network]} said: “${err.message}” Connect it again in Fifofarm if this stays.`, 409);
     }
     data = await ADAPTERS[network](fresh, { since, now });
   }
