@@ -211,6 +211,9 @@ export interface AnalyticsVideo {
   error: string | null;
   fetchedAt: string | null;
   sourcePath?: string | null;
+  // 'live': straight from the network (also posts made outside Fifofarm).
+  source?: 'live';
+  fromFifofarm?: boolean;
 }
 
 export interface NetworkMetric {
@@ -232,6 +235,8 @@ export interface AnalyticsAccount {
   ownerId: string | null;
   ownerName: string | null;
   supported: boolean;
+  live: boolean;
+  liveError: string | null;
   videos: number;
   views: number;
   likes: number;

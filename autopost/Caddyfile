@@ -10,6 +10,12 @@
 		reverse_proxy dashboard:3000
 	}
 
+	# Live account numbers for Fifofarm Ultimate (asked with the Postiz API key).
+	@fifofarm path /fifofarm-api/*
+	handle @fifofarm {
+		reverse_proxy dashboard:3000
+	}
+
 	handle {
 		reverse_proxy postiz:5000 {
 			# Postiz sets its login cookie for the whole parent domain (e.g.

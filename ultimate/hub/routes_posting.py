@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from . import accounts as account_store
-from . import analytics, batches, media, personas, postiz, settings
+from . import analytics, batches, live, media, personas, postiz, settings
 from .platforms import (
     build_post_request, combine, count_length, is_supported, platform_catalog, platform_name, preflight,
 )
@@ -489,13 +489,17 @@ def _period(days: int) -> int:
 @router.get("/api/m/{model_id}/analytics")
 async def get_analytics(model_id: str, days: int = 30) -> dict:
     _model(model_id)
-    return analytics.overview(await model_accounts(model_id), _period(days))
+    mine = await model_accounts(model_id)
+    period = _period(days)
+    return analytics.overview(mine, period, live=await live.fetch_many(mine, period))
 
 
 @router.get("/api/m/{model_id}/analytics/videos/{post_id}")
 async def video(model_id: str, post_id: str) -> dict:
     _model(model_id)
-    detail = analytics.video_detail(post_id, await model_accounts(model_id))
+    mine = await model_accounts(model_id)
+    detail = (analytics.live_video_detail(post_id, mine) if post_id.startswith("live~")
+              else analytics.video_detail(post_id, mine))
     if not detail:
         raise HTTPException(404, "Not found.")
     return detail
@@ -511,11 +515,16 @@ async def refresh(model_id: str, days: int = 30) -> dict:
     if time.time() - _last_refresh.get(model_id, 0) > 60:
         _last_refresh[model_id] = time.time()
         analytics.mark_due([a["id"] for a in mine])
+    period = _period(days)
+    numbers, _ = await asyncio.gather(live.fetch_many(mine, period, force=True), _run_quietly())
+    return analytics.overview(mine, period, live=numbers)
+
+
+async def _run_quietly() -> None:
     try:
         await asyncio.wait_for(analytics.run_analytics(accounts=await load_accounts()), timeout=25)
     except Exception:  # noqa: BLE001 - show what we have
         pass
-    return analytics.overview(mine, _period(days))
 
 
 __all__ = ["router", "load_accounts", "DEFAULT_PREFERENCES"]

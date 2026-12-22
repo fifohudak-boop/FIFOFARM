@@ -63,6 +63,7 @@ import {
 import { hostStatus, requestEnvChanges, requestUpdateCheck } from './runtime.js';
 import { autoSetupState, startAutoSetup, trySetupOnce } from './setup.js';
 import { legalPage } from './legal.js';
+import { LiveError, liveNumbers, orgForKey } from './live.js';
 import { PostizError, postiz } from './postiz.js';
 import {
   buildPostRequest,
@@ -136,6 +137,24 @@ app.get(/^\/([A-Za-z0-9_-]{1,120}\.txt)$/, (req, res, next) => {
   if (!fs.existsSync(file)) return res.status(404).type('text').send('Not found');
   res.type('text/plain').send(fs.readFileSync(file, 'utf8'));
 });
+
+// Live numbers of one account (every post, also ones not posted from here) for Fifofarm
+// Ultimate. Asked with the posting engine's API key; Caddy routes /fifofarm-api/ on the
+// Postiz domain here too.
+app.get(
+  '/fifofarm-api/live/:id',
+  asyncRoute(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const org = await orgForKey(req.get('authorization'));
+      if (!org) return res.status(401).json({ error: 'That API key is not the posting engine’s.' });
+      res.json(await liveNumbers(org, req.params.id, { days: req.query.days, force: req.query.force === '1' }));
+    } catch (err) {
+      if (err instanceof LiveError) return res.status(err.status).json({ error: err.message });
+      throw err;
+    }
+  })
+);
 
 // For install.sh: is everything up? No secrets in here.
 app.get(

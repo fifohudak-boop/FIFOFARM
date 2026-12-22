@@ -343,6 +343,16 @@ test('verification files are served publicly at the site root', async () => {
   assert.equal((await api('/tiktokAbC123.txt')).status, 404);
 });
 
+test('live numbers for Fifofarm Ultimate need the posting engine API key', async () => {
+  const noKey = await api('/fifofarm-api/live/i1');
+  assert.equal(noKey.status, 401);
+  assert.equal(noKey.res.headers.get('cache-control'), 'no-store');
+  // This test server has no Postiz database address: it says so instead of serving the app page.
+  const res = await fetch(`${BASE}/fifofarm-api/live/i1?days=7`, { headers: { Authorization: 'KEY' } });
+  assert.equal(res.status, 503);
+  assert.match((await res.json()).error, /server update/);
+});
+
 test('"Add another" and shared links ask Instagram which account to use', async () => {
   const first = await api('/api/accounts/connect', { method: 'POST', cookie: owner, body: { provider: 'instagram-standalone' } });
   assert.ok(!first.json.url.includes('force_reauth'));

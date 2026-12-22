@@ -16,6 +16,7 @@ from typing import Any
 from . import accounts as account_store
 from . import batches as batch_store
 from . import db, postiz
+from . import live as live_mod
 from .platforms import platform_name
 
 log = logging.getLogger("ultimate.analytics")
@@ -316,6 +317,11 @@ async def analytics_loop(every_s: float = 10 * MINUTE, first_after_s: float = 60
                 log.warning("Analytics refresh failed: %s", exc)
         except Exception as exc:  # noqa: BLE001 - never stop the loop
             log.warning("Analytics refresh failed: %s", exc)
+        try:
+            if postiz.configured():
+                await live_mod.refresh_owned()
+        except Exception as exc:  # noqa: BLE001 - never stop the loop
+            log.warning("Live numbers refresh failed: %s", exc)
         await asyncio.sleep(every_s)
 
 
@@ -422,13 +428,83 @@ def _add_to(totals: dict, v: dict) -> None:
         totals[k] += v.get(k) or 0
 
 
+LIVE_TILES = (("views", "Views"), ("reach", "Reach"), ("likes", "Likes"), ("comments", "Comments"),
+              ("shares", "Shares"), ("saves", "Saves"))
+
+
+def _live_video(account: dict, post: dict, fetched_at: str | None, fifofarm: dict | None) -> dict:
+    """A post as the network lists it (also posts made outside Fifofarm)."""
+    ff = fifofarm or {}
+    kind = {"video": "video", "image": "images", "carousel": "images"}.get(post.get("kind") or "")
+    return {
+        "postId": f"live~{account['id']}~{post['id']}",
+        "batchId": ff.get("batchId") or "",
+        "accountId": account["id"],
+        "accountName": account.get("name", "Removed account"),
+        "identifier": account["identifier"],
+        "platform": account.get("platform") or platform_name(account["identifier"]),
+        "picture": account.get("picture"),
+        "caption": post.get("caption") or ff.get("caption", ""),
+        "title": ff.get("title", ""),
+        "previewUrl": post.get("thumbnail") or ff.get("previewUrl"),
+        "kind": kind or ff.get("kind"),
+        "postedAt": post.get("postedAt"),
+        "published": True,
+        "url": post.get("url") or ff.get("url"),
+        "views": post.get("views"),
+        "likes": post.get("likes"),
+        "comments": post.get("comments"),
+        "shares": post.get("shares"),
+        "saves": post.get("saves"),
+        "reach": post.get("reach"),
+        "status": "ok",
+        "error": None,
+        "fetchedAt": fetched_at,
+        "sourcePath": ff.get("sourcePath"),
+        "source": "live",
+        "fromFifofarm": fifofarm is not None,
+    }
+
+
+def _live_network(account_id: str, payload: dict, days: int, now: float) -> list[dict]:
+    """The account tiles: followers (with growth from this app's daily snapshots) and the period totals."""
+    out: list[dict] = []
+    profile = payload.get("profile") or {}
+    totals = payload.get("totals") or {}
+    if profile.get("followers") is not None:
+        points = live_mod.followers_points(account_id, day_of(now - days * DAY))
+        change = points[-1]["value"] - points[0]["value"] if len(points) > 1 else None
+        out.append({"key": "followers", "label": "Followers", "kind": "total", "value": profile["followers"],
+                    "change": change, "points": points})
+    if profile.get("following") is not None:
+        out.append({"key": "following", "label": "Following", "kind": "total", "value": profile["following"],
+                    "change": None, "points": []})
+    views_points = [{"day": d["day"], "value": d["views"]} for d in payload.get("daily") or []
+                    if d.get("views") is not None]
+    for key, label in LIVE_TILES:
+        if totals.get(key) is None:
+            continue
+        out.append({"key": key, "label": label, "kind": "daily", "value": totals[key], "change": None,
+                    "points": views_points if key == "views" else []})
+    if profile.get("posts") is not None:
+        out.append({"key": "media_count", "label": "Posts on the account", "kind": "total",
+                    "value": profile["posts"], "change": None, "points": []})
+    return out
+
+
 def overview(accounts: list[dict], days: int = 30, now: float | None = None,
-             batches: list[dict] | None = None) -> dict:
-    """Everything the Analytics page shows for these accounts (one model's) and period."""
+             batches: list[dict] | None = None, live: dict[str, dict] | None = None) -> dict:
+    """Everything the Analytics page shows for these accounts (one model's) and period.
+
+    `live` holds each account's numbers straight from the network (every post, also ones not posted
+    from here). Accounts without them fall back to the numbers of the posts made from here.
+    """
     now = time.time() if now is None else now
     batches = batch_store.all_batches() if batches is None else batches
     since = now - days * DAY
     ids = [a["id"] for a in accounts]
+    answers = live or {}
+    live_ok = {k: v for k, v in answers.items() if live_mod.is_live(v)}
     result: dict[str, Any] = {"days": days, "generatedAt": batch_store.iso(now), "lastCheckedAt": None,
                               "totals": _empty(), "daily": [], "accounts": [], "videos": []}
     if not ids:
@@ -439,13 +515,17 @@ def overview(accounts: list[dict], days: int = 30, now: float | None = None,
     rows = db.rows(f"SELECT * FROM post_metrics WHERE account_id IN ({db.placeholders(ids)})", ids)
     published_by_id = {r["post_id"]: r["published_at"] for r in rows}
     per_account = {a["id"]: {**_empty(), "best": None} for a in accounts}
+    from_here_on_live: dict[str, list[dict]] = {}
     last_checked = 0.0
     for row in rows:
-        if row["fetched_at"]:
-            last_checked = max(last_checked, row["fetched_at"])
         if row["status"] in ("failed", "gone"):
             continue
         video = _video_from(row, by_batch.get(row["batch_id"]), by_account.get(row["account_id"]))
+        if row["account_id"] in live_ok:
+            from_here_on_live.setdefault(row["account_id"], []).append(video)
+            continue
+        if row["fetched_at"]:
+            last_checked = max(last_checked, row["fetched_at"])
         when = batch_store.parse_iso(video["postedAt"])
         if when is None or when < since:
             continue
@@ -458,30 +538,104 @@ def overview(accounts: list[dict], days: int = 30, now: float | None = None,
             _add_to(acc, video)
             if video["views"] is not None and (not acc["best"] or video["views"] > acc["best"]["views"]):
                 acc["best"] = {"postId": video["postId"], "views": video["views"]}
+
+    daily: dict[str, int] = {d["day"]: d["views"] for d in _views_per_day(
+        [i for i in ids if i not in live_ok] or ["-"], published_by_id, days, now)}
+    for account_id, payload in live_ok.items():
+        account = by_account.get(account_id)
+        if account is None:
+            continue
+        checked = batch_store.parse_iso(payload.get("fetchedAt"))
+        if checked:
+            last_checked = max(last_checked, checked)
+        acc = per_account[account_id]
+        unmatched = list(from_here_on_live.get(account_id, []))
+        for post in payload["posts"]:
+            when = batch_store.parse_iso(post.get("postedAt"))
+            if when is None or when < since:
+                continue
+            match = next((v for v in unmatched if live_mod.same_post(v["url"], post)), None)
+            if match:
+                unmatched.remove(match)
+            video = _live_video(account, post, payload.get("fetchedAt"), match)
+            result["videos"].append(video)
+            _add_to(acc, video)
+            if video["views"] is not None and (not acc["best"] or video["views"] > acc["best"]["views"]):
+                acc["best"] = {"postId": video["postId"], "views": video["views"]}
+        # Posts from here the network doesn't list (yet): scheduled ones, mostly.
+        for video in unmatched:
+            when = batch_store.parse_iso(video["postedAt"])
+            if when is not None and when >= since and not video["published"]:
+                result["videos"].append(video)
+        # The network's own totals cover the whole account, today included.
+        totals = payload.get("totals") or {}
+        for key in ("views", "likes", "comments", "shares", "saves"):
+            if totals.get(key) is not None:
+                acc[key] = round(totals[key])
+        result["totals"]["videos"] += acc["videos"]
+        for key in ("views", "likes", "comments", "shares", "saves"):
+            result["totals"][key] += acc[key] or 0
+        if payload.get("daily"):
+            for d in payload["daily"]:
+                if d.get("day") in daily and d.get("views") is not None:
+                    daily[d["day"]] += round(d["views"])
+        elif payload.get("dailyFromPosts"):
+            for day, views in live_mod.daily_from_snapshots(account_id, days, now).items():
+                if day in daily:
+                    daily[day] += views
+
     result["videos"].sort(key=lambda v: batch_store.parse_iso(v["postedAt"]) or 0, reverse=True)
     result["lastCheckedAt"] = batch_store.iso(last_checked) if last_checked else None
-    result["daily"] = _views_per_day(ids, published_by_id, days, now)
+    result["daily"] = [{"day": d, "views": v} for d, v in daily.items()]
     network = _network_stats(ids, day_of(since))
     fetches = {r["account_id"]: r for r in db.rows(
         f"SELECT * FROM account_stats_fetch WHERE account_id IN ({db.placeholders(ids)})", ids)}
     for a in accounts:
         stats = per_account[a["id"]]
         fetch = fetches.get(a["id"])
+        payload = live_ok.get(a["id"])
+        answer = answers.get(a["id"])
+        live_error = answer.get("error") if isinstance(answer, dict) and not payload and not answer.get("unsupported") else None
         result["accounts"].append({
             "id": a["id"], "name": a["name"], "identifier": a["identifier"],
             "platform": a.get("platform") or platform_name(a["identifier"]),
             "picture": a.get("picture"), "profile": a.get("profile"),
             "ownerId": None, "ownerName": None,
             "supported": a["identifier"] in ANALYTICS_NETWORKS,
+            "live": payload is not None,
+            "liveError": live_error,
             "videos": stats["videos"], "views": stats["views"], "likes": stats["likes"],
             "comments": stats["comments"], "shares": stats["shares"], "saves": stats["saves"],
-            "avgViews": round(stats["views"] / stats["videos"]) if stats["videos"] else 0,
+            "avgViews": round(sum(v["views"] or 0 for v in result["videos"] if v["accountId"] == a["id"]
+                                  and v["published"]) / stats["videos"]) if stats["videos"] else 0,
             "bestPostId": (stats["best"] or {}).get("postId"),
-            "network": network.get(a["id"], []),
-            "networkCheckedAt": batch_store.iso(fetch["fetched_at"]) if fetch else None,
-            "networkError": fetch["error"] if fetch else None,
+            "network": _live_network(a["id"], payload, days, now) if payload else network.get(a["id"], []),
+            "networkCheckedAt": payload.get("fetchedAt") if payload else (
+                batch_store.iso(fetch["fetched_at"]) if fetch else None),
+            "networkError": None if payload else (fetch["error"] if fetch else None),
         })
     return result
+
+
+def live_video_detail(post_id: str, accounts: list[dict]) -> dict | None:
+    """One post as the network lists it, with this app's daily snapshots of its numbers."""
+    try:
+        _, account_id, media_id = post_id.split("~", 2)
+    except ValueError:
+        return None
+    account = next((a for a in accounts if a["id"] == account_id), None)
+    if account is None:
+        return None
+    post = live_mod.cached_post(account_id, media_id)
+    if post is None:
+        snap = live_mod.last_snapshot(account_id, media_id)
+        if snap is None:
+            return None
+        post = {"id": media_id, "postedAt": snap["posted_at"], **{k: snap[k] for k, _ in LIVE_TILES}}
+    video = _live_video(account, post, post.get("fetchedAt"), None)
+    metrics = [{"label": label, "value": post[key]} for key, label in LIVE_TILES if post.get(key) is not None]
+    return {"video": video, "metrics": metrics, "history": live_mod.post_history(account_id, media_id),
+            "siblings": []}
 
 
 def video_detail(post_id: str, accounts: list[dict], batches: list[dict] | None = None) -> dict | None:
