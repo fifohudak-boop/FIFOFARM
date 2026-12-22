@@ -55,6 +55,7 @@ const FRIENDLY: Record<string, string> = {
   estimated_minutes_watched: 'Minutes watched',
   average_view_duration: 'Avg. seconds watched',
   average_view_percentage: 'Avg. % watched',
+  media_count: 'Posts on the account',
 };
 const FIRST = ['followers', 'follower_count', 'subscribers_gained', 'reach', 'total_likes', 'videos'];
 const rank = (key: string) => (FIRST.includes(key) ? FIRST.indexOf(key) : FIRST.length);
@@ -269,6 +270,7 @@ function AccountCard({
             <p className="muted small">{account.platform} doesn't share numbers with apps, so only posting works here.</p>
           ) : (
             <>
+              {account.liveError && <p className="muted small">{account.liveError}</p>}
               {network.length > 0 ? (
                 <div className="kpi-row">
                   {network.map((m) => (
@@ -276,15 +278,15 @@ function AccountCard({
                   ))}
                 </div>
               ) : (
-                <p className="muted small">
-                  {account.networkError
-                    ? `Couldn't load this account's numbers: ${account.networkError}`
-                    : 'Account numbers (followers, reach…) appear within a few hours.'}
-                </p>
+                !account.liveError && (
+                  <p className="muted small">
+                    {account.networkError
+                      ? `Couldn't load this account's numbers: ${account.networkError}`
+                      : 'Loading this account’s numbers…'}
+                  </p>
+                )
               )}
-              {account.networkCheckedAt && (
-                <p className="muted small">Account numbers checked {timeAgo(account.networkCheckedAt)}.</p>
-              )}
+              {account.networkCheckedAt && <p className="muted small">Checked {timeAgo(account.networkCheckedAt)}.</p>}
             </>
           )}
           {best && best.views !== null && (

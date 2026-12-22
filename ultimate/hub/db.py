@@ -127,6 +127,29 @@ MIGRATIONS = [
     );
     CREATE INDEX sessions_user ON sessions (user_id);
     """,
+    # Live numbers straight from each network: one snapshot per post and per account per day.
+    """
+    CREATE TABLE live_posts (
+      account_id TEXT NOT NULL,
+      media_id TEXT NOT NULL,
+      day TEXT NOT NULL,
+      posted_at TEXT,
+      views INTEGER,
+      likes INTEGER,
+      comments INTEGER,
+      shares INTEGER,
+      saves INTEGER,
+      reach INTEGER,
+      PRIMARY KEY (account_id, media_id, day)
+    );
+    CREATE TABLE live_accounts (
+      account_id TEXT NOT NULL,
+      day TEXT NOT NULL,
+      followers INTEGER,
+      views INTEGER,
+      PRIMARY KEY (account_id, day)
+    );
+    """,
 ]
 
 _lock = threading.RLock()

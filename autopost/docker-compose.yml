@@ -26,6 +26,8 @@ services:
       POSTIZ_PUBLIC_URL: ${POSTIZ_URL}
       TEMPORAL_HTTP_URL: http://temporal:7243
       RUNTIME_DIR: /runtime
+      # Read-only use: the logins Postiz saved, to ask each network for live numbers.
+      POSTIZ_DATABASE_URL: postgresql://postiz:${POSTGRES_PASSWORD}@postgres:5432/postiz
     volumes:
       - dashboard-data:/data
       # Shared with scripts/maintain.sh on the server (settings to apply,
