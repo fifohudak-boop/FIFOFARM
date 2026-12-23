@@ -107,14 +107,15 @@ test('Instagram: every post of the period, today included, straight from Instagr
   const live = await liveNumbers(ORG, 'ig', { days: 30, now: NOW });
   assert.equal(live.network, 'instagram-standalone');
   assert.deepEqual(live.profile, { followers: 5120, following: 80, posts: 41 });
-  assert.equal(live.totals.views, 250000);
+  // Instagram's own views, plus the Facebook views of reels shared there.
+  assert.equal(live.totals.views, 254200);
   assert.equal(live.totals.reach, 90000);
   // Posts older than the period are left out; paging stops there.
   assert.deepEqual(live.posts.map((p) => p.id), ['m1', 'm2']);
   assert.equal(calls.filter((c) => c.url.searchParams.get('after') === 'CUR').length, 1);
   const reel = live.posts[0];
   assert.equal(reel.kind, 'video');
-  assert.equal(reel.views, 180000);
+  assert.equal(reel.views, 184200, 'views on Instagram and on Facebook, like Instagram\'s own grid');
   assert.equal(reel.url, 'https://www.instagram.com/reel/AAA/');
   assert.equal(reel.thumbnail, 'https://cdn/m1.jpg');
   // Views it got on Facebook (shared from Instagram); a post that wasn't shared has none.
@@ -136,7 +137,7 @@ test('Instagram: every post of the period, today included, straight from Instagr
 test('Instagram: 90 days are asked 30 at a time; settled days are remembered', async () => {
   routes = igRoutes();
   const first = await liveNumbers(ORG, 'ig', { days: 90, now: NOW });
-  assert.equal(first.totals.views, 750000);
+  assert.equal(first.totals.views, 754200);
   assert.equal(first.totals.reach, null, 'reach of separate months does not add up');
   const dayAsks = () => calls.filter((c) => c.url.searchParams.get('metric') === 'views').length;
   assert.equal(dayAsks(), 91);

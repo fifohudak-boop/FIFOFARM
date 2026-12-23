@@ -266,6 +266,9 @@ async function instagram(intg, { since, now }) {
       return found;
     });
     const kind = m.media_type === 'CAROUSEL_ALBUM' ? 'carousel' : m.media_type === 'VIDEO' ? 'video' : 'image';
+    // Like Instagram's own grid: a reel shared to Facebook counts its views on both.
+    const facebookViews = numbers.facebook_views ?? null;
+    const views = facebookViews == null ? numbers.views ?? null : (numbers.views ?? 0) + facebookViews;
     return {
       id: m.id,
       url: m.permalink ?? null,
@@ -273,16 +276,17 @@ async function instagram(intg, { since, now }) {
       thumbnail: m.thumbnail_url ?? (m.media_type === 'VIDEO' ? null : m.media_url) ?? null,
       kind: m.media_product_type === 'REELS' ? 'video' : kind,
       postedAt: new Date(posted).toISOString(),
-      views: numbers.views ?? null,
+      views,
       reach: numbers.reach ?? null,
       likes: numbers.likes ?? num(m.like_count),
       comments: numbers.comments ?? num(m.comments_count),
       shares: numbers.shares ?? null,
       saves: numbers.saved ?? null,
-      facebookViews: numbers.facebook_views ?? null,
+      facebookViews,
     };
   });
   totals.facebookViews = sum(posts.map((p) => p.facebookViews));
+  if (totals.facebookViews != null) totals.views = (totals.views ?? 0) + totals.facebookViews;
 
   return {
     profile: {
