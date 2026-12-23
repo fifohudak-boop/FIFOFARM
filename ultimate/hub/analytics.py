@@ -457,7 +457,7 @@ def _live_video(account: dict, post: dict, fetched_at: str | None, fifofarm: dic
         "shares": post.get("shares"),
         "saves": post.get("saves"),
         "reach": post.get("reach"),
-        # Views it got on Facebook when Instagram shared it there (counted apart from "views").
+        # The part of "views" it got on Facebook, when Instagram shared it there.
         "facebookViews": post.get("facebookViews"),
         "status": "ok",
         "error": None,
