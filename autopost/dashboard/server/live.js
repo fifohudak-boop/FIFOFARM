@@ -140,6 +140,7 @@ async function cachedPost(key, postedMs, now, load) {
 const dayCache = new Map();
 
 export function clearCaches() {
+  fbNotes.clear();
   postCache.clear();
   dayCache.clear();
   results.clear();
@@ -159,6 +160,40 @@ function byName(data) {
   const out = {};
   for (const e of Array.isArray(data) ? data : []) out[e.name] = insightValue(e);
   return out;
+}
+
+// Views a post got on Facebook, when Instagram shared it there. Instagram refuses for posts that
+// weren't; it is asked in the ways Instagram offers, and what it answered is kept for the owner.
+const FB_VIEW_ASKS = [
+  ['facebook_views', (v) => v],
+  ['crossposted_views', (v, igViews) => (igViews == null ? null : Math.max(0, v - igViews))],
+  ['total_views', (v, igViews) => (igViews == null ? null : Math.max(0, v - igViews))],
+];
+const fbNotes = new Map();
+async function askFacebookViews(mediaId, igViews, insightsUrl, integrationId) {
+  const tried = {};
+  let found = null;
+  for (const [metric, toFacebook] of FB_VIEW_ASKS) {
+    try {
+      const value = byName((await getJson(insightsUrl({ metric }))).data)[metric];
+      tried[metric] = value ?? 'no number';
+      if (value != null) {
+        found = toFacebook(value, igViews);
+        break;
+      }
+    } catch (err) {
+      if (err.tokenProblem) throw err;
+      tried[metric] = `refused: ${err.message}`;
+    }
+  }
+  const notes = fbNotes.get(integrationId) ?? [];
+  fbNotes.set(integrationId, [{ mediaId, at: new Date().toISOString(), tried }, ...notes.filter((n) => n.mediaId !== mediaId)].slice(0, 20));
+  return found;
+}
+
+// What Instagram answered when asked for Facebook views (no tokens), for the owner to check.
+export function facebookViewNotes() {
+  return Object.fromEntries(fbNotes);
 }
 
 const IG_POST_METRICS = [
@@ -256,13 +291,7 @@ async function instagram(intg, { since, now }) {
           if (err.tokenProblem) throw err;
         }
       }
-      // Views it got on Facebook, when the post was shared there (Instagram refuses for posts that weren't).
-      try {
-        const fb = byName((await getJson(url(`${m.id}/insights`, { metric: 'facebook_views' }))).data);
-        found.facebook_views = fb.facebook_views ?? null;
-      } catch (err) {
-        if (err.tokenProblem) throw err;
-      }
+      found.facebook_views = await askFacebookViews(m.id, found.views, (params) => url(`${m.id}/insights`, params), intg.id);
       return found;
     });
     const kind = m.media_type === 'CAROUSEL_ALBUM' ? 'carousel' : m.media_type === 'VIDEO' ? 'video' : 'image';
