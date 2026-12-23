@@ -52,12 +52,13 @@ class LiveEngine(FakeEngine):
             return httpx.Response(200, json={
                 "network": "instagram-standalone", "days": days, "fetchedAt": iso(time.time()),
                 "profile": {"followers": 5120, "following": 80, "posts": 41},
-                "totals": {"views": 250000, "reach": 90000, "likes": 4000, "comments": 300, "shares": 120, "saves": 90},
+                "totals": {"views": 250000, "reach": 90000, "likes": 4000, "comments": 300, "shares": 120, "saves": 90,
+                           "facebookViews": 4200},
                 "daily": [{"day": day(NOW - DAY), "views": 1000}, {"day": day(NOW), "views": 249000}],
                 "posts": [
                     {"id": "m1", "url": "https://www.instagram.com/reel/AAA/", "caption": "phone reel", "thumbnail": "https://cdn/m1.jpg",
                      "kind": "video", "postedAt": iso(NOW - 3600), "views": 180000, "reach": 70000, "likes": 3500, "comments": 250,
-                     "shares": 100, "saves": 80},
+                     "shares": 100, "saves": 80, "facebookViews": 4200},
                     {"id": "m2", "url": "https://www.instagram.com/p/BBB/", "caption": "", "thumbnail": "https://cdn/m2.jpg",
                      "kind": "image", "postedAt": iso(NOW - 3 * DAY), "views": 9000, "reach": 5000, "likes": 400, "comments": 30,
                      "shares": 10, "saves": 5},
@@ -128,10 +129,15 @@ def test_organic_posts_and_whole_account_numbers(client, engine):
     reel = next(v for v in data["videos"] if v["postId"] == "live~ig9~m1")
     assert reel["views"] == 180000 and reel["fromFifofarm"] is True and reel["source"] == "live"
     assert reel["previewUrl"] == "https://cdn/m1.jpg"
+    # Views it got on Facebook when Instagram shared it there: shown apart, per reel and in the totals.
+    assert reel["facebookViews"] == 4200
+    assert data["totals"]["facebookViews"] == 4200
     ig = next(a for a in data["accounts"] if a["id"] == "ig9")
     assert ig["live"] is True and ig["views"] == 250000 and ig["videos"] == 2
     tiles = {m["key"]: m for m in ig["network"]}
     assert tiles["followers"]["value"] == 5120 and tiles["views"]["value"] == 250000
+    assert ig["facebookViews"] == 4200 and tiles["facebookViews"]["value"] == 4200
+    assert next(a for a in data["accounts"] if a["id"] == "tt9")["facebookViews"] is None
     assert ig["bestPostId"] == "live~ig9~m1"
     # Views per day: Instagram's own days, plus TikTok's from today's snapshot of a new video.
     per_day = {d["day"]: d["views"] for d in data["daily"]}

@@ -428,8 +428,8 @@ def _add_to(totals: dict, v: dict) -> None:
         totals[k] += v.get(k) or 0
 
 
-LIVE_TILES = (("views", "Views"), ("reach", "Reach"), ("likes", "Likes"), ("comments", "Comments"),
-              ("shares", "Shares"), ("saves", "Saves"))
+LIVE_TILES = (("views", "Views"), ("facebookViews", "Facebook views"), ("reach", "Reach"), ("likes", "Likes"),
+              ("comments", "Comments"), ("shares", "Shares"), ("saves", "Saves"))
 
 
 def _live_video(account: dict, post: dict, fetched_at: str | None, fifofarm: dict | None) -> dict:
@@ -457,6 +457,8 @@ def _live_video(account: dict, post: dict, fetched_at: str | None, fifofarm: dic
         "shares": post.get("shares"),
         "saves": post.get("saves"),
         "reach": post.get("reach"),
+        # Views it got on Facebook when Instagram shared it there (counted apart from "views").
+        "facebookViews": post.get("facebookViews"),
         "status": "ok",
         "error": None,
         "fetchedAt": fetched_at,
@@ -506,7 +508,7 @@ def overview(accounts: list[dict], days: int = 30, now: float | None = None,
     answers = live or {}
     live_ok = {k: v for k, v in answers.items() if live_mod.is_live(v)}
     result: dict[str, Any] = {"days": days, "generatedAt": batch_store.iso(now), "lastCheckedAt": None,
-                              "totals": _empty(), "daily": [], "accounts": [], "videos": []}
+                              "totals": {**_empty(), "facebookViews": None}, "daily": [], "accounts": [], "videos": []}
     if not ids:
         result["daily"] = _views_per_day(["-"], {}, days, now)
         return result
@@ -514,7 +516,7 @@ def overview(accounts: list[dict], days: int = 30, now: float | None = None,
     by_account = {a["id"]: a for a in accounts}
     rows = db.rows(f"SELECT * FROM post_metrics WHERE account_id IN ({db.placeholders(ids)})", ids)
     published_by_id = {r["post_id"]: r["published_at"] for r in rows}
-    per_account = {a["id"]: {**_empty(), "best": None} for a in accounts}
+    per_account = {a["id"]: {**_empty(), "best": None, "facebookViews": None} for a in accounts}
     from_here_on_live: dict[str, list[dict]] = {}
     last_checked = 0.0
     for row in rows:
@@ -575,6 +577,9 @@ def overview(accounts: list[dict], days: int = 30, now: float | None = None,
         result["totals"]["videos"] += acc["videos"]
         for key in ("views", "likes", "comments", "shares", "saves"):
             result["totals"][key] += acc[key] or 0
+        if totals.get("facebookViews") is not None:
+            acc["facebookViews"] = round(totals["facebookViews"])
+            result["totals"]["facebookViews"] = (result["totals"]["facebookViews"] or 0) + acc["facebookViews"]
         if payload.get("daily"):
             for d in payload["daily"]:
                 if d.get("day") in daily and d.get("views") is not None:
@@ -606,6 +611,7 @@ def overview(accounts: list[dict], days: int = 30, now: float | None = None,
             "liveError": live_error,
             "videos": stats["videos"], "views": stats["views"], "likes": stats["likes"],
             "comments": stats["comments"], "shares": stats["shares"], "saves": stats["saves"],
+            "facebookViews": stats["facebookViews"],
             "avgViews": round(sum(v["views"] or 0 for v in result["videos"] if v["accountId"] == a["id"]
                                   and v["published"]) / stats["videos"]) if stats["videos"] else 0,
             "bestPostId": (stats["best"] or {}).get("postId"),

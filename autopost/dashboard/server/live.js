@@ -95,8 +95,10 @@ async function getJson(url, init = {}) {
   const tiktokError = body?.error?.code && body.error.code !== 'ok' ? body.error : null;
   if (!res.ok || graphError || tiktokError) {
     const err = graphError || tiktokError || {};
-    // 190/102: Meta's "this login expired or was revoked"; TikTok says access_token_invalid.
-    const tokenProblem = res.status === 401 || err.code === 190 || err.code === 102 || /token/i.test(String(err.code ?? ''));
+    // Meta: 190/102 = "this login expired or was revoked". TikTok names its errors (and answers 401
+    // for missing permissions too): only access_token_* means the login itself.
+    const tokenProblem =
+      typeof err.code === 'string' ? /access_token/i.test(err.code) : res.status === 401 || err.code === 190 || err.code === 102;
     const message = String(err.message || `The network answered HTTP ${res.status}.`).slice(0, 300);
     throw new LiveError(message, 502, { tokenProblem });
   }
@@ -245,14 +247,23 @@ async function instagram(intg, { since, now }) {
   const posts = await pool4(media.slice(0, MAX_POSTS), async (m) => {
     const posted = Date.parse(m.timestamp);
     const numbers = await cachedPost(`ig:${m.id}`, posted, now, async () => {
+      let found = {};
       for (const metrics of IG_POST_METRICS) {
         try {
-          return byName((await getJson(url(`${m.id}/insights`, { metric: metrics.join(',') }))).data);
+          found = byName((await getJson(url(`${m.id}/insights`, { metric: metrics.join(',') }))).data);
+          break;
         } catch (err) {
           if (err.tokenProblem) throw err;
         }
       }
-      return {};
+      // Views it got on Facebook, when the post was shared there (Instagram refuses for posts that weren't).
+      try {
+        const fb = byName((await getJson(url(`${m.id}/insights`, { metric: 'facebook_views' }))).data);
+        found.facebook_views = fb.facebook_views ?? null;
+      } catch (err) {
+        if (err.tokenProblem) throw err;
+      }
+      return found;
     });
     const kind = m.media_type === 'CAROUSEL_ALBUM' ? 'carousel' : m.media_type === 'VIDEO' ? 'video' : 'image';
     return {
@@ -268,8 +279,10 @@ async function instagram(intg, { since, now }) {
       comments: numbers.comments ?? num(m.comments_count),
       shares: numbers.shares ?? null,
       saves: numbers.saved ?? null,
+      facebookViews: numbers.facebook_views ?? null,
     };
   });
+  totals.facebookViews = sum(posts.map((p) => p.facebookViews));
 
   return {
     profile: {
@@ -454,11 +467,17 @@ async function threads(intg, { since, now }) {
 
 async function tiktok(intg, { since }) {
   const auth = { Authorization: `Bearer ${intg.token}` };
-  const info = await getJson(
-    'https://open.tiktokapis.com/v2/user/info/?fields=follower_count,following_count,likes_count,video_count',
-    { headers: auth }
-  );
-  const user = info.data?.user ?? {};
+  let user = {};
+  try {
+    const info = await getJson(
+      'https://open.tiktokapis.com/v2/user/info/?fields=follower_count,following_count,likes_count,video_count',
+      { headers: auth }
+    );
+    user = info.data?.user ?? {};
+  } catch (err) {
+    if (err.tokenProblem) throw err;
+    console.warn(`[live] tiktok ${intg.id} user info: ${err.message}`);
+  }
 
   const videos = [];
   let cursor;
@@ -514,6 +533,14 @@ async function tiktok(intg, { since }) {
   };
 }
 
+const NETWORK_NAMES = {
+  'instagram-standalone': 'Instagram',
+  instagram: 'Instagram',
+  facebook: 'Facebook',
+  threads: 'Threads',
+  tiktok: 'TikTok',
+};
+
 const ADAPTERS = {
   'instagram-standalone': instagram,
   instagram,
@@ -561,7 +588,8 @@ async function compute(org, integrationId, days, now) {
     await renewLogin(org, intg);
     const fresh = await store.integration(org.id, integrationId);
     if (!fresh || fresh.token === intg.token) {
-      throw new LiveError('The network stopped accepting this account’s login. Connect it again in Fifofarm.', 409);
+      console.warn(`[live] ${network} ${integrationId}: ${err.message}`);
+      throw new LiveError(`${NETWORK_NAMES[network]} said: “${err.message}” Connect it again in Fifofarm if this stays.`, 409);
     }
     data = await ADAPTERS[network](fresh, { since, now });
   }
