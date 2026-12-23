@@ -213,6 +213,8 @@ export interface AnalyticsVideo {
   sourcePath?: string | null;
   // 'live': straight from the network (also posts made outside Fifofarm).
   source?: 'live';
+  // Views on Facebook for an Instagram post shared there (not part of `views`).
+  facebookViews?: number | null;
   fromFifofarm?: boolean;
 }
 
@@ -237,6 +239,7 @@ export interface AnalyticsAccount {
   supported: boolean;
   live: boolean;
   liveError: string | null;
+  facebookViews?: number | null;
   videos: number;
   views: number;
   likes: number;
@@ -253,6 +256,7 @@ export interface AnalyticsAccount {
 export interface AnalyticsTotals {
   videos: number;
   views: number;
+  facebookViews?: number | null;
   likes: number;
   comments: number;
   shares: number;

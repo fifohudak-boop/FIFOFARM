@@ -247,14 +247,23 @@ async function instagram(intg, { since, now }) {
   const posts = await pool4(media.slice(0, MAX_POSTS), async (m) => {
     const posted = Date.parse(m.timestamp);
     const numbers = await cachedPost(`ig:${m.id}`, posted, now, async () => {
+      let found = {};
       for (const metrics of IG_POST_METRICS) {
         try {
-          return byName((await getJson(url(`${m.id}/insights`, { metric: metrics.join(',') }))).data);
+          found = byName((await getJson(url(`${m.id}/insights`, { metric: metrics.join(',') }))).data);
+          break;
         } catch (err) {
           if (err.tokenProblem) throw err;
         }
       }
-      return {};
+      // Views it got on Facebook, when the post was shared there (Instagram refuses for posts that weren't).
+      try {
+        const fb = byName((await getJson(url(`${m.id}/insights`, { metric: 'facebook_views' }))).data);
+        found.facebook_views = fb.facebook_views ?? null;
+      } catch (err) {
+        if (err.tokenProblem) throw err;
+      }
+      return found;
     });
     const kind = m.media_type === 'CAROUSEL_ALBUM' ? 'carousel' : m.media_type === 'VIDEO' ? 'video' : 'image';
     return {
@@ -270,8 +279,10 @@ async function instagram(intg, { since, now }) {
       comments: numbers.comments ?? num(m.comments_count),
       shares: numbers.shares ?? null,
       saves: numbers.saved ?? null,
+      facebookViews: numbers.facebook_views ?? null,
     };
   });
+  totals.facebookViews = sum(posts.map((p) => p.facebookViews));
 
   return {
     profile: {

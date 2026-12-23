@@ -89,6 +89,11 @@ const igRoutes = ({ viewsMetricBroken = false } = {}) => [
     (u) => /^\/v25\.0\/m\d\/insights$/.test(u.pathname),
     (u) => {
       const metrics = u.searchParams.get('metric').split(',');
+      if (metrics.join() === 'facebook_views') {
+        return u.pathname.includes('m1')
+          ? json({ data: [{ name: 'facebook_views', values: [{ value: 4200 }] }] })
+          : json({ error: { message: 'Media is not shared to Facebook', code: 100 } }, 400);
+      }
       if (viewsMetricBroken && u.pathname.includes('m2') && metrics.includes('views')) {
         return json({ error: { message: 'The Media Insights API does not support the views metric for this media', code: 100 } }, 400);
       }
@@ -112,6 +117,10 @@ test('Instagram: every post of the period, today included, straight from Instagr
   assert.equal(reel.views, 180000);
   assert.equal(reel.url, 'https://www.instagram.com/reel/AAA/');
   assert.equal(reel.thumbnail, 'https://cdn/m1.jpg');
+  // Views it got on Facebook (shared from Instagram); a post that wasn't shared has none.
+  assert.equal(reel.facebookViews, 4200);
+  assert.equal(live.posts[1].facebookViews, null);
+  assert.equal(live.totals.facebookViews, 4200);
   // A post whose views can't be asked still has the rest.
   assert.equal(live.posts[1].views, null);
   assert.equal(live.posts[1].reach, 7);

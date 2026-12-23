@@ -56,6 +56,7 @@ const FRIENDLY: Record<string, string> = {
   average_view_duration: 'Avg. seconds watched',
   average_view_percentage: 'Avg. % watched',
   media_count: 'Posts on the account',
+  facebookViews: 'Facebook views',
 };
 const FIRST = ['followers', 'follower_count', 'subscribers_gained', 'reach', 'total_likes', 'videos'];
 const rank = (key: string) => (FIRST.includes(key) ? FIRST.indexOf(key) : FIRST.length);
@@ -107,9 +108,9 @@ function NetworkTile({ metric, days }: { metric: NetworkMetric; days: number }) 
 }
 
 function numbersLine(v: AnalyticsVideo) {
-  return METRIC_LABELS.filter(([key]) => v[key] !== null)
-    .map(([key, word]) => plural(v[key] as number, word))
-    .join(' · ');
+  const parts = METRIC_LABELS.filter(([key]) => v[key] !== null).map(([key, word]) => plural(v[key] as number, word));
+  if (v.facebookViews != null) parts.splice(1, 0, `${formatCount(v.facebookViews)} on Facebook`);
+  return parts.join(' · ');
 }
 
 function VideoDetailPanel({ model, postId }: { model: Model; postId: string }) {
@@ -407,6 +408,7 @@ export function AnalyticsPage({ model }: { model: Model }) {
             <>
               <div className="kpi-row card">
                 <Kpi label="Views" value={data.totals.views} trend={data.daily.map((d) => d.views)} />
+                {data.totals.facebookViews != null && <Kpi label="Facebook views" value={data.totals.facebookViews} />}
                 <Kpi label="Likes" value={data.totals.likes} />
                 <Kpi label="Comments" value={data.totals.comments} />
                 <Kpi label="Shares" value={data.totals.shares} />
