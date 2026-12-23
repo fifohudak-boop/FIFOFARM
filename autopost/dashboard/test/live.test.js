@@ -3,7 +3,7 @@ import './helpers/tempdata.js';
 import { FAKE_POSTIZ_PORT } from './helpers/fake-postiz-env.js';
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clearCaches, liveNumbers, orgForKey, useFakes } from '../server/live.js';
+import { clearCaches, facebookViewNotes, liveNumbers, orgForKey, useFakes } from '../server/live.js';
 
 const DAY = 864e5;
 const NOW = Date.parse('2026-12-22T13:00:00Z');
@@ -46,7 +46,7 @@ beforeEach(() => {
   clearCaches();
 });
 
-const igRoutes = ({ viewsMetricBroken = false } = {}) => [
+const igRoutes = ({ viewsMetricBroken = false, facebookVia = 'facebook_views' } = {}) => [
   [(u) => u.pathname === '/v25.0/1784' , () => json({ followers_count: 5120, follows_count: 80, media_count: 41 })],
   [
     (u) => u.pathname === '/v25.0/1784/insights' && u.searchParams.get('metric').includes('likes'),
@@ -89,10 +89,14 @@ const igRoutes = ({ viewsMetricBroken = false } = {}) => [
     (u) => /^\/v25\.0\/m\d\/insights$/.test(u.pathname),
     (u) => {
       const metrics = u.searchParams.get('metric').split(',');
-      if (metrics.join() === 'facebook_views') {
-        return u.pathname.includes('m1')
-          ? json({ data: [{ name: 'facebook_views', values: [{ value: 4200 }] }] })
-          : json({ error: { message: 'Media is not shared to Facebook', code: 100 } }, 400);
+      const asked = metrics.join();
+      if (['facebook_views', 'crossposted_views', 'total_views'].includes(asked)) {
+        if (!u.pathname.includes('m1') || asked !== facebookVia) {
+          return json({ error: { message: 'Media is not shared to Facebook', code: 100, error_subcode: 2207086 } }, 400);
+        }
+        // Facebook views alone, or Instagram + Facebook together.
+        const value = asked === 'facebook_views' ? 4200 : 184200;
+        return json({ data: [{ name: asked, values: [{ value }] }] });
       }
       if (viewsMetricBroken && u.pathname.includes('m2') && metrics.includes('views')) {
         return json({ error: { message: 'The Media Insights API does not support the views metric for this media', code: 100 } }, 400);
@@ -132,6 +136,21 @@ test('Instagram: every post of the period, today included, straight from Instagr
   assert.equal(Number(today.url.searchParams.get('until')), NOW / 1000);
   // The token goes to Instagram, not anywhere else.
   assert.ok(calls.every((c) => c.url.hostname === 'graph.instagram.com'));
+});
+
+test('Instagram: Facebook views from the Instagram + Facebook total when facebook_views is refused', async () => {
+  routes = igRoutes({ facebookVia: 'crossposted_views' });
+  const live = await liveNumbers(ORG, 'ig', { days: 30, now: NOW });
+  assert.equal(live.posts[0].facebookViews, 4200);
+  assert.equal(live.posts[0].views, 184200);
+  assert.equal(live.posts[1].facebookViews, null);
+  // What Instagram said is kept for the owner to check, without any token.
+  const notes = facebookViewNotes().ig;
+  const m1 = notes.find((n) => n.mediaId === 'm1');
+  assert.match(m1.tried.facebook_views, /^refused: Media is not shared to Facebook/);
+  assert.equal(m1.tried.crossposted_views, 184200);
+  assert.equal(m1.tried.total_views, undefined, 'stops once a number came');
+  assert.ok(!JSON.stringify(notes).includes('IGTOKEN'));
 });
 
 test('Instagram: 90 days are asked 30 at a time; settled days are remembered', async () => {

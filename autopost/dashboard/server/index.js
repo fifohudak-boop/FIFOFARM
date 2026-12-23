@@ -63,7 +63,7 @@ import {
 import { hostStatus, requestEnvChanges, requestUpdateCheck } from './runtime.js';
 import { autoSetupState, startAutoSetup, trySetupOnce } from './setup.js';
 import { legalPage } from './legal.js';
-import { LiveError, liveNumbers, orgForKey } from './live.js';
+import { LiveError, facebookViewNotes, liveNumbers, orgForKey } from './live.js';
 import { PostizError, postiz } from './postiz.js';
 import {
   buildPostRequest,
@@ -351,6 +351,12 @@ app.get('/api/system', requireOwner, (_req, res) => {
     domains: serverDomains(),
     postizLogin: postizLogin ? { email: postizLogin.email, password: postizLogin.password } : null,
   });
+});
+
+// What Instagram answered when asked for each post's Facebook views (owner only, no tokens).
+app.get('/api/system/facebook-views', requireOwner, (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(facebookViewNotes());
 });
 
 app.post('/api/system/check-updates', requireOwner, (_req, res) => {
